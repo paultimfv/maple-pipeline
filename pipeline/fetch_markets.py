@@ -9,7 +9,7 @@
   (open interest, 24h volume, funding rate in % per period as CoinGecko reports it) and DEX pools from
   GeckoTerminal (liquidity). Binance and Bybit block US servers, so their figures come through CoinGecko.
 """
-import datetime as dt, re, requests
+import time, datetime as dt, re, requests
 from common import db, w3
 
 SYRUP = "0x643c4e15d7d62ad0abec4a9bd4b001aa3ef52d66"
@@ -56,6 +56,20 @@ def kind_of(addr, name, is_contract):
 
 UA = {"User-Agent": "maple-pipeline"}
 
+def derivatives():
+    """All CoinGecko perp tickers. The endpoint is paginated (250 a page, by volume), so SYRUP is several pages in."""
+    out = []
+    for page in range(1, 60):
+        for wait in (0, 20, 40, 60, 90):
+            time.sleep(wait or 2)
+            r = requests.get("https://api.coingecko.com/api/v3/derivatives", params={"per_page": 250, "page": page}, headers=UA, timeout=120)
+            if r.status_code != 429: break
+        d = r.json()
+        if not isinstance(d, list): raise RuntimeError(f"derivatives page {page}: {str(d)[:120]}")
+        if not d: break
+        out += d
+    return out
+
 def venues(conn, day):
     rows = []
     t = requests.get("https://api.coingecko.com/api/v3/coins/syrup/tickers", params={"depth": "true", "order": "volume_desc"}, headers=UA, timeout=60).json()
@@ -64,11 +78,14 @@ def venues(conn, day):
         pair = f"SYRUP/{x['target']}" if len(x["target"]) < 12 else "SYRUP/ETH"
         rows.append((day, x["market"]["name"], pair, "spot", x["converted_volume"]["usd"], x.get("cost_to_move_up_usd"),
                      x.get("cost_to_move_down_usd"), x.get("bid_ask_spread_percentage"), None, None, None))
-    d = requests.get("https://api.coingecko.com/api/v3/derivatives", headers=UA, timeout=120).json()
-    for x in d:
-        if (x.get("index_id") or "").upper() != "SYRUP" or not x.get("open_interest"): continue
-        rows.append((day, x["market"], x["symbol"], "perp", x.get("volume_24h"), None, None, x.get("spread"),
-                     x["open_interest"], x.get("funding_rate"), None))
+    # The full derivatives list takes ~15 min to page through on the free API: fetch it once a day, keep it for the rest of the day.
+    perps = conn.execute("SELECT * FROM syrup_venues WHERE day=%s AND kind='perp'", (day,)).fetchall()
+    if perps: rows += [tuple(r) for r in perps]
+    else:
+        for x in derivatives():
+            if (x.get("index_id") or "").upper() != "SYRUP" or not x.get("open_interest"): continue
+            rows.append((day, x["market"], x["symbol"], "perp", x.get("volume_24h"), None, None, x.get("spread"),
+                         x["open_interest"], x.get("funding_rate"), None))
     g = requests.get(f"https://api.geckoterminal.com/api/v2/networks/eth/tokens/{SYRUP}/pools", headers=UA, timeout=60).json()
     for x in g.get("data", []):
         a = x["attributes"]; liq = float(a.get("reserve_in_usd") or 0)

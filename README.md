@@ -55,7 +55,7 @@ python pipeline/run_all.py
 ```
 
 Env: `DATABASE_URL`, `INFURA_URL`, `RPC_URL` (Alchemy), `RH_RPC_URL`, `BLOCKSCOUT_KEY`.
-Daily at 06:15 UTC via `.github/workflows/daily.yml`.
+Hourly at :15 via `.github/workflows/daily.yml` (GitHub may delay scheduled runs).
 
 ## RPC notes
 
